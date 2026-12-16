@@ -31,3 +31,19 @@ execution.
   authenticated server-side adapter.
 - Saving a project does not render, generate, approve, or publish.
 - Generated candidates and visual outputs remain drafts pending artist review.
+
+## Optional Postiz handoff
+
+Manual copy-and-post remains the default finish line. To enable the optional
+Postiz adapter for ready, artist-approved packages:
+
+```bash
+ARTISTOS_ENABLE_POSTIZ=1
+POSTIZ_API_KEY=your-key
+# optional: POSTIZ_API_URL=https://api.postiz.com
+```
+
+Ambient `POSTIZ_API_KEY` alone does nothing. Handoff requires a selected channel,
+artist approval, and an explicit confirmation. Local pipeline stages stay
+`idea → creating → review → ready → posted`; adapter receipts are stored on the
+package without inventing extra board columns.

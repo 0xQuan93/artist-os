@@ -74,4 +74,13 @@ describe('first-party ArtistOS maker shell', () => {
     assert.doesNotMatch(serialized, /127\.0\.0\.1:(?:7860|8990|8992)/);
     assert.doesNotMatch(serialized, /data-tool-launch|window\.open/);
   });
+
+  it('keeps Postiz handoff optional, confirmed, and outside the default finish line', async () => {
+    const { app } = await readUiSources();
+    assert.match(app, /data-postiz-handoff/);
+    assert.match(app, /\/api\/postiz\/handoff/);
+    assert.match(app, /confirmed: true/);
+    assert.match(app, /ARTISTOS_ENABLE_POSTIZ=1 and POSTIZ_API_KEY/);
+    assert.match(app, /Manual copy-and-post stays the default|copy the caption, open the asset/);
+  });
 });
