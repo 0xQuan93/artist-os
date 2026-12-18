@@ -32,6 +32,9 @@ describe('content pipeline contract', () => {
 
   it('maps Postiz handoff into canonical pipeline statuses', () => {
     assert.equal(pipelineStatusAfterHandoff('draft', 'ready'), 'ready');
+    assert.equal(pipelineStatusAfterHandoff('draft', 'creating'), 'creating');
+    assert.equal(pipelineStatusAfterHandoff('draft', 'review'), 'review');
+    assert.equal(pipelineStatusAfterHandoff('draft', 'posted'), 'posted');
     assert.equal(pipelineStatusAfterHandoff('schedule', 'ready'), 'ready');
     assert.equal(pipelineStatusAfterHandoff('now', 'ready'), 'posted');
   });
@@ -75,15 +78,33 @@ describe('optional Postiz handoff endpoint', () => {
       path.join(workspaceRoot, 'catalog', 'operations', 'command-center-state.json'),
       `${JSON.stringify({
         schemaVersion: 2,
-        contentPipeline: [{
-          id: 'pkg-1',
-          title: 'Release night card',
-          status: 'ready',
-          approvalStatus: 'approved',
-          content: 'Tonight the room is live.',
-          integrationId: 'mock-x',
-          scheduledAt: '2099-01-01T15:00:00.000Z'
-        }],
+        contentPipeline: [
+          {
+            id: 'pkg-1',
+            title: 'Release night card',
+            status: 'ready',
+            approvalStatus: 'approved',
+            content: 'Tonight the room is live.',
+            integrationId: 'mock-x',
+            scheduledAt: '2099-01-01T15:00:00.000Z'
+          },
+          {
+            id: 'pkg-creating',
+            title: 'Still shaping hook',
+            status: 'creating',
+            approvalStatus: 'approved',
+            content: 'Draft export must not advance this package.',
+            integrationId: 'mock-x'
+          },
+          {
+            id: 'pkg-posted',
+            title: 'Already posted package',
+            status: 'posted',
+            approvalStatus: 'approved',
+            content: 'Draft export must not move this backward.',
+            integrationId: 'mock-x'
+          }
+        ],
         activity: []
       }, null, 2)}\n`,
       'utf8'
@@ -177,5 +198,30 @@ describe('optional Postiz handoff endpoint', () => {
     const status = await (await fetch(`${baseUrl}/api/postiz/status`)).json();
     assert.equal(status.configured, true);
     assert.equal(status.connected, true);
+  });
+
+  it('preserves non-ready stages when saving a Postiz draft', async () => {
+    for (const [queueId, expectedStatus] of [
+      ['pkg-creating', 'creating'],
+      ['pkg-posted', 'posted']
+    ]) {
+      const response = await fetch(`${baseUrl}/api/postiz/handoff`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ queueId, action: 'draft', confirmed: true })
+      });
+      assert.equal(response.status, 200, `draft handoff for ${queueId}`);
+      const payload = await response.json();
+      assert.equal(payload.status, expectedStatus);
+      assert.equal(payload.postiz.action, 'draft');
+    }
+
+    const dashboard = await (await fetch(`${baseUrl}/api/dashboard`)).json();
+    const creating = dashboard.state.contentPipeline.find((record) => record.id === 'pkg-creating');
+    const posted = dashboard.state.contentPipeline.find((record) => record.id === 'pkg-posted');
+    assert.equal(creating.status, 'creating');
+    assert.equal(creating.postiz.action, 'draft');
+    assert.equal(posted.status, 'posted');
+    assert.equal(posted.postiz.action, 'draft');
   });
 });

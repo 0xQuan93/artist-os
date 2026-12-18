@@ -260,7 +260,11 @@ export function normalizePipelineItem(item = {}) {
 
 export function pipelineStatusAfterHandoff(action, currentStatus = 'ready') {
   if (action === 'now') return 'posted';
-  if (action === 'schedule' || action === 'draft') return 'ready';
+  if (action === 'schedule') return 'ready';
+  // Draft exports must not advance creating/review packages or move posted ones backward.
+  if (action === 'draft') {
+    return PIPELINE_STATUSES.has(currentStatus) ? currentStatus : 'ready';
+  }
   return PIPELINE_STATUSES.has(currentStatus) ? currentStatus : 'ready';
 }
 
