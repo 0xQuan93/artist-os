@@ -28,7 +28,7 @@ describe('Postiz adapter', () => {
     assert.deepEqual(settingsForIntegration('x'), {
       __type: 'x',
       who_can_reply_post: 'everyone',
-      made_with_ai: true,
+      made_with_ai: false,
       paid_partnership: false
     });
   });

@@ -242,23 +242,41 @@ async function exists(filePath) {
   }
 }
 
+const PIPELINE_STATUSES = new Set(['idea', 'creating', 'review', 'ready', 'posted']);
+
+export function normalizePipelineItem(item = {}) {
+  const legacyStatus = item.status === 'published'
+    ? 'posted'
+    : ['scheduled', 'submitted'].includes(item.status)
+      ? 'ready'
+      : item.status;
+  const status = PIPELINE_STATUSES.has(legacyStatus) ? legacyStatus : 'idea';
+  return {
+    ...item,
+    status,
+    targetDate: item.targetDate || item.scheduledAt || null
+  };
+}
+
+export function pipelineStatusAfterHandoff(action, currentStatus = 'ready') {
+  if (action === 'now') return 'posted';
+  if (action === 'schedule') return 'ready';
+  // Draft exports must not advance creating/review packages or move posted ones backward.
+  if (action === 'draft') {
+    return PIPELINE_STATUSES.has(currentStatus) ? currentStatus : 'ready';
+  }
+  return PIPELINE_STATUSES.has(currentStatus) ? currentStatus : 'ready';
+}
+
 export function normalizeState(candidate) {
   if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) {
     throw new Error('State must be an object');
   }
   const legacyQueue = Array.isArray(candidate.publishingQueue)
-    ? candidate.publishingQueue.map((item) => ({
-      ...item,
-      status: item.status === 'published'
-        ? 'posted'
-        : ['scheduled', 'submitted'].includes(item.status)
-          ? 'ready'
-          : item.status,
-      targetDate: item.targetDate || item.scheduledAt || null
-    }))
+    ? candidate.publishingQueue.map(normalizePipelineItem)
     : [];
   const currentQueue = Array.isArray(candidate.contentPipeline)
-    ? candidate.contentPipeline
+    ? candidate.contentPipeline.map(normalizePipelineItem)
     : [];
   const currentIds = new Set(currentQueue.map((item) => item.id));
   const state = {
@@ -487,6 +505,9 @@ async function handoffToPostiz(body) {
   const normalizedState = normalizeState(state);
   const item = normalizedState.contentPipeline.find((record) => record.id === body.queueId);
   if (!item) throw new PostizError('Content pipeline item not found', 404);
+  if (item.status !== 'ready' && action !== 'draft') {
+    throw new PostizError('Only ready packages can be scheduled or posted through Postiz', 409);
+  }
   if (item.approvalStatus !== 'approved') throw new PostizError('Artist approval is required before Postiz handoff', 409);
   if (item.postiz?.submittedAt && !body.force) throw new PostizError('This item already has a Postiz handoff record', 409);
 
@@ -507,7 +528,9 @@ async function handoffToPostiz(body) {
     provider: integration.identifier,
     remoteRecords: remoteRecordIds(result)
   };
-  item.status = action === 'schedule' ? 'scheduled' : action === 'now' ? 'submitted' : item.status;
+  // Keep the local pipeline on idea → creating → review → ready → posted.
+  // Adapter-specific outcomes live on item.postiz, not as rogue board columns.
+  item.status = pipelineStatusAfterHandoff(action, item.status);
   normalizedState.activity.unshift({
     id: randomUUID(),
     message: `${item.title} handed to Postiz as ${action}.`,
@@ -515,7 +538,7 @@ async function handoffToPostiz(body) {
     timestamp: submittedAt
   });
   await saveState(normalizedState);
-  return { ok: true, itemId: item.id, postiz: item.postiz };
+  return { ok: true, itemId: item.id, status: item.status, postiz: item.postiz };
 }
 
 function sendJson(response, statusCode, payload) {

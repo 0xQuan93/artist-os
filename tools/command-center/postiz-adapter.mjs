@@ -35,12 +35,13 @@ export function postizConfig(environment = process.env) {
   };
 }
 
-export function settingsForIntegration(identifier) {
+export function settingsForIntegration(identifier, { madeWithAi = false } = {}) {
   if (identifier === 'x') {
     return {
       __type: 'x',
       who_can_reply_post: 'everyone',
-      made_with_ai: true,
+      // ArtistOS is local-first with optional AI. Never claim AI authorship by default.
+      made_with_ai: madeWithAi === true,
       paid_partnership: false
     };
   }
@@ -120,9 +121,14 @@ export function buildPostizPayload({ item, action, integration, media = null, no
 
   let date = now.toISOString();
   if (action === 'schedule') {
-    const scheduled = new Date(item.scheduledAt);
-    if (Number.isNaN(scheduled.getTime())) throw new PostizError('A valid scheduled time is required', 400);
-    if (scheduled.getTime() <= now.getTime() + 60_000) throw new PostizError('Scheduled time must be at least one minute in the future', 400);
+    const scheduleSource = item.scheduledAt || item.targetDate;
+    const scheduled = new Date(scheduleSource);
+    if (!scheduleSource || Number.isNaN(scheduled.getTime())) {
+      throw new PostizError('A valid scheduled time is required', 400);
+    }
+    if (scheduled.getTime() <= now.getTime() + 60_000) {
+      throw new PostizError('Scheduled time must be at least one minute in the future', 400);
+    }
     date = scheduled.toISOString();
   }
 
@@ -134,7 +140,9 @@ export function buildPostizPayload({ item, action, integration, media = null, no
     creationMethod: 'API',
     posts: [{
       integration: { id: integration.id },
-      settings: settingsForIntegration(integration.identifier),
+      settings: settingsForIntegration(integration.identifier, {
+        madeWithAi: item.madeWithAi === true
+      }),
       value: [{
         content: item.content.trim(),
         image: media ? [{ id: media.id, path: media.path, alt: item.altText || undefined }] : []

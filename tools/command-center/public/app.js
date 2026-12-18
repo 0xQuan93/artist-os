@@ -48,6 +48,7 @@ const identitySigil = document.querySelector('#identity-sigil');
 let dashboard = null;
 let state = null;
 let creativeTools = null;
+let postizStatus = null;
 let musicMaker = null;
 let musicSelectedId = null;
 let musicDraftMode = false;
@@ -333,6 +334,14 @@ function normalizeClientState(candidate = {}) {
   };
 }
 
+async function refreshPostizStatus() {
+  try {
+    postizStatus = await request('/api/postiz/status');
+  } catch {
+    postizStatus = { configured: false, connected: false, integrations: [] };
+  }
+}
+
 async function refresh() {
   [dashboard, creativeTools, assetForge, musicMaker] = await Promise.all([
     request('/api/dashboard'),
@@ -341,6 +350,7 @@ async function refresh() {
     request('/api/music-maker')
   ]);
   if (currentView === 'gallery') gallery = await request('/api/gallery');
+  if (currentView === 'publishing') await refreshPostizStatus();
   state = normalizeClientState(dashboard.state);
   document.querySelector('#nav-approval-count').textContent = dashboard.system.pendingApprovals;
   document.querySelector('#nav-music-count').textContent = dashboard.system.pendingMusicReviews;
@@ -2075,8 +2085,43 @@ function contentReadiness(item) {
   };
 }
 
+function postizChannelOptions(selectedId = '') {
+  const channels = Array.isArray(postizStatus?.integrations) ? postizStatus.integrations : [];
+  const options = [{ value: '', label: 'No Postiz channel' }];
+  for (const channel of channels) {
+    if (!channel?.id || channel.disabled) continue;
+    options.push({
+      value: channel.id,
+      label: `${channel.name || channel.identifier || channel.id}${channel.profile ? ` (${channel.profile})` : ''}`
+    });
+  }
+  if (selectedId && !options.some((option) => option.value === selectedId)) {
+    options.push({ value: selectedId, label: `${selectedId} (saved)` });
+  }
+  return options;
+}
+
+function renderPostizHandoffControls(item) {
+  if (postizStatus?.configured !== true) return '';
+  if (item.status !== 'ready' || item.approvalStatus !== 'approved') return '';
+  const hasChannel = Boolean(item.integrationId);
+  const alreadyHanded = Boolean(item.postiz?.submittedAt);
+  if (alreadyHanded) {
+    return `<div class="queue-postiz"><span class="status-pill">Postiz ${escapeHtml(item.postiz.action || 'handoff')}</span><small>${escapeHtml(humanTime(item.postiz.submittedAt))}${item.postiz.channelName ? ` · ${escapeHtml(item.postiz.channelName)}` : ''}</small></div>`;
+  }
+  if (!hasChannel) {
+    return '<div class="queue-postiz"><small>Assign a Postiz channel in Edit to enable optional handoff.</small></div>';
+  }
+  return `<div class="queue-postiz">
+    <button class="small-button" data-postiz-handoff="${escapeHtml(item.id)}" data-postiz-action="draft">Postiz draft</button>
+    <button class="small-button" data-postiz-handoff="${escapeHtml(item.id)}" data-postiz-action="schedule">Postiz schedule</button>
+    <button class="small-button" data-postiz-handoff="${escapeHtml(item.id)}" data-postiz-action="now">Postiz post now</button>
+  </div>`;
+}
+
 function renderContentPipeline() {
   const columns = ['idea', 'creating', 'review', 'ready', 'posted'];
+  const postizConfigured = postizStatus?.configured === true;
   const board = columns.map((status) => {
     const items = state.contentPipeline.filter((item) => item.status === status);
     return `<section class="queue-column">
@@ -2096,16 +2141,23 @@ function renderContentPipeline() {
             ${item.assetPath ? `<a class="small-button" href="${mediaUrl(item.assetPath)}" target="_blank" rel="noreferrer">Open asset</a>` : ''}
             ${nextStatus ? `<button class="small-button advance" data-advance-content="${escapeHtml(item.id)}" data-next-status="${nextStatus}">${status === 'ready' ? 'Mark posted' : `Move to ${nextStatus}`}</button>` : ''}
           </div>
+          ${renderPostizHandoffControls(item)}
         </article>`;
       }).join('') : '<div class="empty">NO CONTENT HERE</div>'}
     </section>`;
   }).join('');
+  const postizNote = postizConfigured
+    ? `<section class="workflow-note">
+        <strong>OPTIONAL POSTIZ ADAPTER</strong>
+        <p>${postizStatus.connected ? 'Connected' : 'Configured'}: ${escapeHtml(postizStatus.label || 'Postiz')}. Manual copy-and-post stays the default. Handoff requires artist approval, a selected channel, and an explicit confirmation. Local pipeline stages remain idea → creating → review → ready → posted.</p>
+      </section>`
+    : `<section class="workflow-note">
+        <strong>THE FINISH LINE</strong>
+        <p>Hook, final caption, approved asset, CTA, and Artist approval. When those five are present, copy the caption, open the asset, and post or schedule it directly on the platform. Postiz stays disabled until you set ARTISTOS_ENABLE_POSTIZ=1 and POSTIZ_API_KEY.</p>
+      </section>`;
   return `
     ${sectionIntro('Content pipeline', 'Move each piece from a usable idea to a complete manual-post package. Scheduling software is outside the critical path.', '<button class="button primary" data-action="add-content">+ New content</button>')}
-    <section class="workflow-note">
-      <strong>THE FINISH LINE</strong>
-      <p>Hook, final caption, approved asset, CTA, and Artist approval. When those five are present, copy the caption, open the asset, and post or schedule it directly on the platform.</p>
-    </section>
+    ${postizNote}
     <div class="queue-board">${board}</div>`;
 }
 
@@ -2184,28 +2236,52 @@ function editDecisions() {
 
 function editContent(id = null) {
   const existing = id ? state.contentPipeline.find((item) => item.id === id) : null;
+  const postizConfigured = postizStatus?.configured === true;
+  const scheduledLocal = existing?.scheduledAt
+    ? (() => {
+      const date = new Date(existing.scheduledAt);
+      if (Number.isNaN(date.getTime())) return '';
+      const offset = date.getTimezoneOffset() * 60_000;
+      return new Date(date.getTime() - offset).toISOString().slice(0, 16);
+    })()
+    : '';
+  const fields = [
+    { id: 'title', label: 'Title', value: existing?.title, full: true },
+    { id: 'campaign', label: 'Campaign', value: existing?.campaign },
+    { id: 'platform', label: 'Platform', value: existing?.platform, options: ['X', 'Instagram', 'TikTok', 'YouTube', 'Audius', 'Multiple', 'Other'], type: 'select' },
+    { id: 'format', label: 'Format', value: existing?.format || 'Short video', options: ['Short video', 'Static post', 'Carousel', 'Text post', 'Story', 'Long video', 'Other'], type: 'select' },
+    { id: 'status', label: 'Pipeline stage', value: existing?.status || 'idea', options: ['idea', 'creating', 'review', 'ready', 'posted'], type: 'select' },
+    { id: 'approvalStatus', label: 'Artist approval', value: existing?.approvalStatus || 'draft', options: [{ value: 'draft', label: 'Not approved yet' }, { value: 'approved', label: 'Approved for manual posting' }], type: 'select' },
+    { id: 'targetDate', label: 'Target date (optional)', value: existing?.targetDate ? existing.targetDate.slice(0, 10) : '', type: 'date' },
+    { id: 'objective', label: 'One job / audience action', value: existing?.objective, type: 'textarea', full: true },
+    { id: 'hook', label: 'Hook', value: existing?.hook, type: 'textarea', full: true },
+    { id: 'assetPath', label: 'Workspace asset path', value: existing?.assetPath, full: true },
+    { id: 'content', label: 'Final caption / post copy', value: existing?.content, type: 'textarea', full: true },
+    { id: 'altText', label: 'Media alt text', value: existing?.altText, type: 'textarea', full: true },
+    { id: 'cta', label: 'Call to action', value: existing?.cta, full: true },
+    { id: 'publishedUrl', label: 'Published URL (after posting)', value: existing?.publishedUrl, full: true },
+    { id: 'notes', label: 'Notes', value: existing?.notes, type: 'textarea', full: true }
+  ];
+  if (postizConfigured) {
+    fields.splice(6, 0,
+      { id: 'integrationId', label: 'Postiz channel', value: existing?.integrationId || '', options: postizChannelOptions(existing?.integrationId || ''), type: 'select' },
+      { id: 'scheduledAt', label: 'Postiz schedule time', value: scheduledLocal, type: 'datetime-local' },
+      { id: 'madeWithAi', label: 'Label as made with AI (X only)', value: existing?.madeWithAi === true ? 'yes' : 'no', options: [{ value: 'no', label: 'No (default)' }, { value: 'yes', label: 'Yes' }], type: 'select' }
+    );
+  }
   openDialog({
     code: existing ? 'EDIT CONTENT' : 'NEW CONTENT',
     title: existing ? 'Update content package' : 'Start a content package',
-    fields: [
-      { id: 'title', label: 'Title', value: existing?.title, full: true },
-      { id: 'campaign', label: 'Campaign', value: existing?.campaign },
-      { id: 'platform', label: 'Platform', value: existing?.platform, options: ['X', 'Instagram', 'TikTok', 'YouTube', 'Audius', 'Multiple', 'Other'], type: 'select' },
-      { id: 'format', label: 'Format', value: existing?.format || 'Short video', options: ['Short video', 'Static post', 'Carousel', 'Text post', 'Story', 'Long video', 'Other'], type: 'select' },
-      { id: 'status', label: 'Pipeline stage', value: existing?.status || 'idea', options: ['idea', 'creating', 'review', 'ready', 'posted'], type: 'select' },
-      { id: 'approvalStatus', label: 'OxQuan approval', value: existing?.approvalStatus || 'draft', options: [{ value: 'draft', label: 'Not approved yet' }, { value: 'approved', label: 'Approved for manual posting' }], type: 'select' },
-      { id: 'targetDate', label: 'Target date (optional)', value: existing?.targetDate ? existing.targetDate.slice(0, 10) : '', type: 'date' },
-      { id: 'objective', label: 'One job / audience action', value: existing?.objective, type: 'textarea', full: true },
-      { id: 'hook', label: 'Hook', value: existing?.hook, type: 'textarea', full: true },
-      { id: 'assetPath', label: 'Workspace asset path', value: existing?.assetPath, full: true },
-      { id: 'content', label: 'Final caption / post copy', value: existing?.content, type: 'textarea', full: true },
-      { id: 'altText', label: 'Media alt text', value: existing?.altText, type: 'textarea', full: true },
-      { id: 'cta', label: 'Call to action', value: existing?.cta, full: true },
-      { id: 'publishedUrl', label: 'Published URL (after posting)', value: existing?.publishedUrl, full: true },
-      { id: 'notes', label: 'Notes', value: existing?.notes, type: 'textarea', full: true }
-    ],
+    fields,
     submit: existing ? 'Update package' : 'Add to pipeline',
     onSubmit: async (data) => {
+      const scheduledRaw = String(data.get('scheduledAt') || '').trim();
+      const scheduledAt = scheduledRaw
+        ? (() => {
+          const parsed = new Date(scheduledRaw);
+          return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+        })()
+        : (postizConfigured ? null : (existing?.scheduledAt || null));
       const record = {
         id: existing?.id || crypto.randomUUID(),
         title: String(data.get('title') || 'Untitled content').trim(),
@@ -2222,7 +2298,15 @@ function editContent(id = null) {
         altText: String(data.get('altText') || '').trim(),
         cta: String(data.get('cta') || '').trim(),
         publishedUrl: String(data.get('publishedUrl') || '').trim() || null,
-        notes: String(data.get('notes') || '').trim()
+        notes: String(data.get('notes') || '').trim(),
+        integrationId: postizConfigured
+          ? String(data.get('integrationId') || '').trim() || null
+          : (existing?.integrationId || null),
+        scheduledAt,
+        madeWithAi: postizConfigured
+          ? data.get('madeWithAi') === 'yes'
+          : existing?.madeWithAi === true,
+        postiz: existing?.postiz || null
       };
       if (existing) Object.assign(existing, record);
       else state.contentPipeline.unshift(record);
@@ -2265,6 +2349,14 @@ function bindViewEvents() {
     render();
     if (currentView === 'gallery' && !gallery) {
       try { await refreshGallery(); } catch (error) { showNotice(error.message, true); }
+    }
+    if (currentView === 'publishing' && postizStatus === null) {
+      try {
+        await refreshPostizStatus();
+        render();
+      } catch (error) {
+        showNotice(error.message, true);
+      }
     }
     scheduleCreativeToolPoll();
     scheduleAssetForgePoll();
@@ -2710,6 +2802,39 @@ function bindViewEvents() {
     item.status = button.dataset.nextStatus;
     logActivity(`${item.title} moved to ${item.status}.`, 'content');
     await saveState(item.status === 'posted' ? 'Manual post recorded' : `Moved to ${item.status}`);
+  }));
+  document.querySelectorAll('[data-postiz-handoff]').forEach((button) => button.addEventListener('click', async () => {
+    const item = state.contentPipeline.find((record) => record.id === button.dataset.postizHandoff);
+    const action = button.dataset.postizAction;
+    if (!item || !action) return;
+    if (!item.integrationId) return showNotice('Assign a Postiz channel before handoff', true);
+    if (item.approvalStatus !== 'approved') return showNotice('Artist approval is required before Postiz handoff', true);
+    if (action === 'schedule' && !(item.scheduledAt || item.targetDate)) {
+      return showNotice('Set a Postiz schedule time before scheduling', true);
+    }
+    const labels = { draft: 'save a Postiz draft', schedule: 'schedule through Postiz', now: 'post now through Postiz' };
+    const confirmed = await confirmInteraction({
+      code: 'POSTIZ HANDOFF',
+      title: `${labels[action] || 'hand off'}?`,
+      message: `${item.title} will be sent to the configured Postiz adapter. This does not replace local artist approval, and the Command Center will not claim publication on its own.`,
+      confirmLabel: action === 'now' ? 'Post now' : action === 'schedule' ? 'Schedule' : 'Save draft',
+      boundary: 'Optional adapter · explicit confirmation · no ambient publishing',
+      tone: action === 'now' ? 'danger' : 'default'
+    });
+    if (!confirmed) return;
+    button.disabled = true;
+    try {
+      const result = await request('/api/postiz/handoff', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ queueId: item.id, action, confirmed: true })
+      });
+      await refresh();
+      showNotice(`${item.title} handed to Postiz as ${result.postiz?.action || action}`);
+    } catch (error) {
+      showNotice(error.message, true);
+      button.disabled = false;
+    }
   }));
   document.querySelectorAll('[data-filter]').forEach((button) => button.addEventListener('click', () => { approvalFilter = button.dataset.filter; render(); }));
   document.querySelectorAll('[data-approval]').forEach((button) => button.addEventListener('click', async () => {
