@@ -32,6 +32,14 @@ execution.
 - Saving a project does not render, generate, approve, or publish.
 - Generated candidates and visual outputs remain drafts pending artist review.
 
+## Content pipeline finish line
+
+Local stages stay `idea → creating → review → ready → posted`. Moving into
+`ready` requires a complete package (hook, copy, asset, CTA, and artist
+approval). **Mark posted** is a deliberate manual-delivery record: it needs live
+artist approval and an explicit confirmation. ArtistOS still does not post for
+you.
+
 ## Optional Postiz handoff
 
 Manual copy-and-post remains the default finish line. To enable the optional
