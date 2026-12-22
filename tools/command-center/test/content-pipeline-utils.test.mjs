@@ -1,0 +1,67 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import {
+  contentReadiness,
+  nextPipelineStatus,
+  PIPELINE_COLUMNS,
+  pipelineAdvanceBlocker,
+  requiresPostedConfirmation
+} from '../public/content-pipeline-utils.js';
+
+const completePackage = {
+  status: 'review',
+  hook: 'Tonight the room is live.',
+  content: 'Release night starts now.',
+  assetPath: 'content/posters/release-night.png',
+  cta: 'Open the stream',
+  approvalStatus: 'approved'
+};
+
+describe('content pipeline finish-line helpers', () => {
+  it('keeps the canonical board columns', () => {
+    assert.deepEqual(PIPELINE_COLUMNS, ['idea', 'creating', 'review', 'ready', 'posted']);
+    assert.equal(nextPipelineStatus('review'), 'ready');
+    assert.equal(nextPipelineStatus('ready'), 'posted');
+    assert.equal(nextPipelineStatus('posted'), null);
+  });
+
+  it('scores package readiness from the five finish-line fields', () => {
+    assert.deepEqual(contentReadiness(completePackage), {
+      complete: 5,
+      total: 5,
+      missing: []
+    });
+    assert.deepEqual(contentReadiness({ ...completePackage, approvalStatus: 'draft', cta: '' }).missing, [
+      'CTA',
+      'approval'
+    ]);
+  });
+
+  it('blocks ready until the package is complete', () => {
+    assert.match(
+      pipelineAdvanceBlocker({ ...completePackage, approvalStatus: 'draft' }, 'ready'),
+      /approval/
+    );
+    assert.equal(pipelineAdvanceBlocker(completePackage, 'ready'), null);
+  });
+
+  it('blocks posted without ready status or live artist approval', () => {
+    assert.equal(
+      pipelineAdvanceBlocker({ ...completePackage, status: 'review' }, 'posted'),
+      'Only ready packages can be marked posted'
+    );
+    assert.equal(
+      pipelineAdvanceBlocker({ ...completePackage, status: 'ready', approvalStatus: 'draft' }, 'posted'),
+      'Artist approval is required before marking posted'
+    );
+    assert.equal(
+      pipelineAdvanceBlocker({ ...completePackage, status: 'ready' }, 'posted'),
+      null
+    );
+  });
+
+  it('requires confirmation only for the posted delivery step', () => {
+    assert.equal(requiresPostedConfirmation('ready'), false);
+    assert.equal(requiresPostedConfirmation('posted'), true);
+  });
+});

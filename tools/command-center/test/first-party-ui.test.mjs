@@ -83,4 +83,14 @@ describe('first-party ArtistOS maker shell', () => {
     assert.match(app, /ARTISTOS_ENABLE_POSTIZ=1 and POSTIZ_API_KEY/);
     assert.match(app, /Manual copy-and-post stays the default|copy the caption, open the asset/);
   });
+
+  it('gates manual Mark posted with live approval and explicit confirmation', async () => {
+    const { app } = await readUiSources();
+    assert.match(app, /from '\.\/content-pipeline-utils\.js'/);
+    assert.match(app, /pipelineAdvanceBlocker/);
+    assert.match(app, /requiresPostedConfirmation/);
+    assert.match(app, /MANUAL DELIVERY/);
+    assert.match(app, /Mark this package posted\?/);
+    assert.match(app, /Mark posted asks for confirmation and still requires live artist approval/);
+  });
 });

@@ -5,6 +5,13 @@ import {
   shouldCloseDialog
 } from './music-review-utils.js';
 import {
+  contentReadiness,
+  nextPipelineStatus,
+  PIPELINE_COLUMNS,
+  pipelineAdvanceBlocker,
+  requiresPostedConfirmation
+} from './content-pipeline-utils.js';
+import {
   normalizeWavformAnatomySelection,
   shouldPreserveWavformNurseryDom,
   shouldPreviewWavformAnatomyOnPointer,
@@ -2070,21 +2077,6 @@ function editMusicReview(id) {
   });
 }
 
-function contentReadiness(item) {
-  const checks = [
-    ['hook', item.hook?.trim()],
-    ['copy', item.content?.trim()],
-    ['asset', item.assetPath?.trim()],
-    ['CTA', item.cta?.trim()],
-    ['approval', item.approvalStatus === 'approved']
-  ];
-  return {
-    complete: checks.filter(([, value]) => value).length,
-    total: checks.length,
-    missing: checks.filter(([, value]) => !value).map(([label]) => label)
-  };
-}
-
 function postizChannelOptions(selectedId = '') {
   const channels = Array.isArray(postizStatus?.integrations) ? postizStatus.integrations : [];
   const options = [{ value: '', label: 'No Postiz channel' }];
@@ -2120,15 +2112,14 @@ function renderPostizHandoffControls(item) {
 }
 
 function renderContentPipeline() {
-  const columns = ['idea', 'creating', 'review', 'ready', 'posted'];
   const postizConfigured = postizStatus?.configured === true;
-  const board = columns.map((status) => {
+  const board = PIPELINE_COLUMNS.map((status) => {
     const items = state.contentPipeline.filter((item) => item.status === status);
     return `<section class="queue-column">
       <h3>${status}<span>${items.length}</span></h3>
       ${items.length ? items.map((item) => {
         const readiness = contentReadiness(item);
-        const nextStatus = columns[columns.indexOf(status) + 1];
+        const nextStatus = nextPipelineStatus(status);
         return `<article class="queue-item">
           <span class="platform">${escapeHtml(item.platform || 'UNASSIGNED')} // ${escapeHtml(item.format || 'CONTENT')}</span>
           <h4>${escapeHtml(item.title)}</h4>
@@ -2153,7 +2144,7 @@ function renderContentPipeline() {
       </section>`
     : `<section class="workflow-note">
         <strong>THE FINISH LINE</strong>
-        <p>Hook, final caption, approved asset, CTA, and Artist approval. When those five are present, copy the caption, open the asset, and post or schedule it directly on the platform. Postiz stays disabled until you set ARTISTOS_ENABLE_POSTIZ=1 and POSTIZ_API_KEY.</p>
+        <p>Hook, final caption, approved asset, CTA, and Artist approval. When those five are present, copy the caption, open the asset, and post or schedule it directly on the platform. Mark posted asks for confirmation and still requires live artist approval. Postiz stays disabled until you set ARTISTOS_ENABLE_POSTIZ=1 and POSTIZ_API_KEY.</p>
       </section>`;
   return `
     ${sectionIntro('Content pipeline', 'Move each piece from a usable idea to a complete manual-post package. Scheduling software is outside the critical path.', '<button class="button primary" data-action="add-content">+ New content</button>')}
@@ -2795,11 +2786,21 @@ function bindViewEvents() {
   document.querySelectorAll('[data-advance-content]').forEach((button) => button.addEventListener('click', async () => {
     const item = state.contentPipeline.find((record) => record.id === button.dataset.advanceContent);
     if (!item) return;
-    if (button.dataset.nextStatus === 'ready') {
-      const readiness = contentReadiness(item);
-      if (readiness.missing.length) return showNotice(`Complete ${readiness.missing.join(', ')} before marking ready`, true);
+    const nextStatus = button.dataset.nextStatus;
+    const blocker = pipelineAdvanceBlocker(item, nextStatus);
+    if (blocker) return showNotice(blocker, true);
+    if (requiresPostedConfirmation(nextStatus)) {
+      const confirmed = await confirmInteraction({
+        code: 'MANUAL DELIVERY',
+        title: 'Mark this package posted?',
+        message: `${item.title} will be recorded as manually delivered. ArtistOS does not post for you — confirm only after you published or scheduled it yourself.`,
+        confirmLabel: 'Mark posted',
+        boundary: 'Manual delivery · artist confirmation · no auto-publish',
+        tone: 'danger'
+      });
+      if (!confirmed) return;
     }
-    item.status = button.dataset.nextStatus;
+    item.status = nextStatus;
     logActivity(`${item.title} moved to ${item.status}.`, 'content');
     await saveState(item.status === 'posted' ? 'Manual post recorded' : `Moved to ${item.status}`);
   }));
