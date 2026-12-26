@@ -225,3 +225,132 @@ describe('optional Postiz handoff endpoint', () => {
     assert.equal(posted.postiz.action, 'draft');
   });
 });
+
+describe('content pipeline finish-line write gates', () => {
+  let baseUrl;
+  let previousWorkspaceRoot;
+  let server;
+  let workspaceRoot;
+
+  const completePackage = {
+    id: 'pkg-gate',
+    title: 'Finish-line package',
+    status: 'review',
+    approvalStatus: 'approved',
+    hook: 'Tonight the room is live.',
+    content: 'Release night starts now.',
+    assetPath: 'content/posters/release-night.png',
+    cta: 'Open the stream'
+  };
+
+  before(async () => {
+    workspaceRoot = await mkdtemp(path.join(os.tmpdir(), 'artistos-pipeline-gates-'));
+    await mkdir(path.join(workspaceRoot, 'catalog', 'operations'), { recursive: true });
+    await writeFile(
+      path.join(workspaceRoot, 'catalog', 'operations', 'command-center-state.json'),
+      `${JSON.stringify({
+        schemaVersion: 2,
+        contentPipeline: [completePackage],
+        activity: []
+      }, null, 2)}\n`,
+      'utf8'
+    );
+
+    previousWorkspaceRoot = process.env.ARTISTOS_WORKSPACE_ROOT;
+    process.env.ARTISTOS_WORKSPACE_ROOT = workspaceRoot;
+
+    const module = await import(`../server.mjs?pipeline-gates=${Date.now()}`);
+    server = module.createCommandCenterServer();
+    await new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', resolve);
+    });
+    baseUrl = `http://127.0.0.1:${server.address().port}`;
+  });
+
+  after(async () => {
+    if (server) await new Promise((resolve) => server.close(resolve));
+    if (previousWorkspaceRoot === undefined) delete process.env.ARTISTOS_WORKSPACE_ROOT;
+    else process.env.ARTISTOS_WORKSPACE_ROOT = previousWorkspaceRoot;
+    if (workspaceRoot) await rm(workspaceRoot, { recursive: true, force: true });
+  });
+
+  async function putState(contentPipeline) {
+    return fetch(`${baseUrl}/api/state`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ contentPipeline, activity: [] })
+    });
+  }
+
+  it('rejects ready writes until the package is complete', async () => {
+    const denied = await putState([
+      { ...completePackage, status: 'ready', approvalStatus: 'draft', cta: '' }
+    ]);
+    assert.equal(denied.status, 409);
+    assert.match((await denied.json()).error, /Complete .+ before marking ready/);
+
+    const allowed = await putState([{ ...completePackage, status: 'ready' }]);
+    assert.equal(allowed.status, 200);
+    const saved = await allowed.json();
+    assert.equal(saved.contentPipeline[0].status, 'ready');
+  });
+
+  it('rejects posted writes without ready + live approval, and allows withdrawing approval on ready', async () => {
+    const jump = await putState([
+      { ...completePackage, status: 'posted', approvalStatus: 'approved' }
+    ]);
+    // Package is currently ready from the previous test; posted with approval should succeed.
+    assert.equal(jump.status, 200);
+    assert.equal((await jump.json()).contentPipeline[0].status, 'posted');
+
+    // Reset to ready with approval for the withdrawal case.
+    const backToReady = await putState([{ ...completePackage, status: 'ready' }]);
+    assert.equal(backToReady.status, 200);
+
+    const withdrawn = await putState([
+      { ...completePackage, status: 'ready', approvalStatus: 'draft' }
+    ]);
+    assert.equal(withdrawn.status, 200);
+    assert.equal((await withdrawn.json()).contentPipeline[0].approvalStatus, 'draft');
+
+    const blockedPosted = await putState([
+      { ...completePackage, status: 'posted', approvalStatus: 'draft' }
+    ]);
+    assert.equal(blockedPosted.status, 409);
+    assert.match((await blockedPosted.json()).error, /Artist approval is required before marking posted/);
+  });
+
+  it('rejects creating a package directly as posted', async () => {
+    const current = await (await fetch(`${baseUrl}/api/state`)).json();
+    const denied = await putState([
+      ...current.contentPipeline,
+      {
+        id: 'pkg-new-posted',
+        title: 'Skipped the board',
+        status: 'posted',
+        approvalStatus: 'approved',
+        hook: 'Hook',
+        content: 'Copy',
+        assetPath: 'content/x.png',
+        cta: 'Go'
+      }
+    ]);
+    assert.equal(denied.status, 409);
+    assert.match((await denied.json()).error, /Only ready packages can be marked posted/);
+  });
+
+  it('rejects finish-line writes that omit a package id', async () => {
+    const current = await (await fetch(`${baseUrl}/api/state`)).json();
+    const denied = await putState([
+      ...current.contentPipeline,
+      {
+        title: 'Unapproved',
+        status: 'posted',
+        approvalStatus: 'draft'
+      }
+    ]);
+    assert.equal(denied.status, 409);
+    assert.match((await denied.json()).error, /Only ready packages can be marked posted/);
+  });
+});
