@@ -88,6 +88,7 @@ describe('first-party ArtistOS maker shell', () => {
     const { app } = await readUiSources();
     assert.match(app, /from '\.\/content-pipeline-utils\.js'/);
     assert.match(app, /pipelineAdvanceBlocker/);
+    assert.match(app, /pipelineWriteBlocker/);
     assert.match(app, /requiresPostedConfirmation/);
     assert.match(app, /MANUAL DELIVERY/);
     assert.match(app, /Mark this package posted\?/);

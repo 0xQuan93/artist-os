@@ -60,3 +60,55 @@ export function pipelineAdvanceBlocker(item = {}, nextStatus) {
 export function requiresPostedConfirmation(nextStatus) {
   return nextStatus === 'posted';
 }
+
+/**
+ * Blocks illegal stage writes (API or edit form), not only the Advance button.
+ * Entering ready still needs a complete package; entering posted still needs a
+ * prior ready stage plus live artist approval. Unchanged stages stay writable
+ * so approval can be withdrawn on a ready package without demoting it.
+ */
+export function pipelineWriteBlocker(previousItem, nextItem = {}) {
+  const previousStatus = previousItem?.status || null;
+  const nextStatus = nextItem?.status || 'idea';
+
+  if (previousStatus === nextStatus) return null;
+
+  if (nextStatus === 'ready') {
+    return pipelineAdvanceBlocker(nextItem, 'ready');
+  }
+
+  if (nextStatus === 'posted') {
+    const probe = {
+      ...nextItem,
+      status: previousStatus === 'ready' ? 'ready' : previousStatus || 'idea'
+    };
+    return pipelineAdvanceBlocker(probe, 'posted');
+  }
+
+  return null;
+}
+
+export function assertPipelineWrite(previousItems, nextItems) {
+  const previousById = new Map(
+    (Array.isArray(previousItems) ? previousItems : [])
+      .filter((item) => item && item.id != null)
+      .map((item) => [item.id, item])
+  );
+
+  for (const item of Array.isArray(nextItems) ? nextItems : []) {
+    if (!item || item.id == null) continue;
+    const blocker = pipelineWriteBlocker(previousById.get(item.id) || null, item);
+    if (blocker) {
+      const label = String(item.title || item.id).trim() || String(item.id);
+      throw new ContentPipelineError(`${label}: ${blocker}`);
+    }
+  }
+}
+
+export class ContentPipelineError extends Error {
+  constructor(message, status = 409) {
+    super(message);
+    this.name = 'ContentPipelineError';
+    this.status = status;
+  }
+}

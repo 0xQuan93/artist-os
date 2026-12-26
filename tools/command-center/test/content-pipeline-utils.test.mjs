@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  assertPipelineWrite,
   contentReadiness,
+  ContentPipelineError,
   nextPipelineStatus,
   PIPELINE_COLUMNS,
   pipelineAdvanceBlocker,
+  pipelineWriteBlocker,
   requiresPostedConfirmation
 } from '../public/content-pipeline-utils.js';
 
@@ -63,5 +66,56 @@ describe('content pipeline finish-line helpers', () => {
   it('requires confirmation only for the posted delivery step', () => {
     assert.equal(requiresPostedConfirmation('ready'), false);
     assert.equal(requiresPostedConfirmation('posted'), true);
+  });
+
+  it('applies the same finish-line gates to writes, not only Advance', () => {
+    assert.match(
+      pipelineWriteBlocker(null, { ...completePackage, status: 'ready', approvalStatus: 'draft' }),
+      /approval/
+    );
+    assert.equal(
+      pipelineWriteBlocker(
+        { ...completePackage, status: 'review' },
+        { ...completePackage, status: 'ready' }
+      ),
+      null
+    );
+    assert.equal(
+      pipelineWriteBlocker(
+        { ...completePackage, status: 'review' },
+        { ...completePackage, status: 'posted' }
+      ),
+      'Only ready packages can be marked posted'
+    );
+    assert.equal(
+      pipelineWriteBlocker(
+        { ...completePackage, status: 'ready', approvalStatus: 'approved' },
+        { ...completePackage, status: 'posted', approvalStatus: 'draft' }
+      ),
+      'Artist approval is required before marking posted'
+    );
+    assert.equal(
+      pipelineWriteBlocker(
+        { ...completePackage, status: 'ready', approvalStatus: 'approved' },
+        { ...completePackage, status: 'ready', approvalStatus: 'draft' }
+      ),
+      null
+    );
+  });
+
+  it('rejects illegal pipeline writes with a conflict error', () => {
+    assert.throws(
+      () => assertPipelineWrite(
+        [{ id: 'pkg-1', ...completePackage, status: 'creating' }],
+        [{ id: 'pkg-1', ...completePackage, status: 'posted' }]
+      ),
+      (error) => error instanceof ContentPipelineError
+        && error.status === 409
+        && /Only ready packages can be marked posted/.test(error.message)
+    );
+    assert.doesNotThrow(() => assertPipelineWrite(
+      [{ id: 'pkg-1', ...completePackage, status: 'ready' }],
+      [{ id: 'pkg-1', ...completePackage, status: 'posted' }]
+    ));
   });
 });

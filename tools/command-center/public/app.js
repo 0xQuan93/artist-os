@@ -9,6 +9,7 @@ import {
   nextPipelineStatus,
   PIPELINE_COLUMNS,
   pipelineAdvanceBlocker,
+  pipelineWriteBlocker,
   requiresPostedConfirmation
 } from './content-pipeline-utils.js';
 import {
@@ -2299,6 +2300,11 @@ function editContent(id = null) {
           : existing?.madeWithAi === true,
         postiz: existing?.postiz || null
       };
+      const writeBlocker = pipelineWriteBlocker(existing || null, record);
+      if (writeBlocker) {
+        showNotice(writeBlocker, true);
+        return false;
+      }
       if (existing) Object.assign(existing, record);
       else state.contentPipeline.unshift(record);
       logActivity(`${record.title} moved to ${record.status}.`, 'content');

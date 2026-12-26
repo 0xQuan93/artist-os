@@ -13,6 +13,10 @@ import { createMusicMaker, MusicMakerError } from './music-maker.mjs';
 import { createQuilLiveGateway, QuilLiveError } from './quil-live.mjs';
 import { createWavFormsNurseryObserver } from './wavforms-nursery.mjs';
 import { createWavIdIncubator, WavIdIncubatorError } from './wavid-incubator.mjs';
+import {
+  assertPipelineWrite,
+  ContentPipelineError
+} from './public/content-pipeline-utils.js';
 
 const APP_ROOT = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_WORKSPACE_ROOT = path.resolve(APP_ROOT, '..', '..');
@@ -304,7 +308,9 @@ export function normalizeState(candidate) {
 }
 
 async function saveState(candidate) {
+  const previous = normalizeState(await readJson(STATE_PATH, DEFAULT_STATE));
   const state = normalizeState(candidate);
+  assertPipelineWrite(previous.contentPipeline, state.contentPipeline);
   await mkdir(path.dirname(STATE_PATH), { recursive: true });
   const temporary = `${STATE_PATH}.${randomUUID()}.tmp`;
   await writeFile(temporary, `${JSON.stringify(state, null, 2)}\n`, 'utf8');
@@ -809,6 +815,7 @@ export function createCommandCenterServer({
       }
       if (error instanceof SyntaxError) return sendError(response, 400, 'Invalid JSON');
       if (error instanceof MusicMakerError) return sendError(response, error.status, error.message);
+      if (error instanceof ContentPipelineError) return sendError(response, error.status, error.message);
       if (error instanceof PostizError) return sendJson(response, error.status, { error: error.message, details: error.details });
       if (error instanceof AssetForgeError) return sendError(response, error.status, error.message);
       if (error instanceof QuilLiveError) return sendError(response, error.status, error.message);
