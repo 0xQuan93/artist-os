@@ -88,19 +88,49 @@ export function pipelineWriteBlocker(previousItem, nextItem = {}) {
   return null;
 }
 
+function pipelineItemId(item) {
+  if (item == null || item.id == null) return null;
+  const id = String(item.id).trim();
+  return id || null;
+}
+
+function pipelineItemLabel(item) {
+  return String(item?.title || pipelineItemId(item) || 'Untitled content').trim() || 'Untitled content';
+}
+
 export function assertPipelineWrite(previousItems, nextItems) {
+  const previousList = Array.isArray(previousItems) ? previousItems : [];
   const previousById = new Map(
-    (Array.isArray(previousItems) ? previousItems : [])
-      .filter((item) => item && item.id != null)
-      .map((item) => [item.id, item])
+    previousList
+      .filter((item) => pipelineItemId(item))
+      .map((item) => [pipelineItemId(item), item])
   );
+  const previousWithoutId = previousList.filter((item) => item && !pipelineItemId(item));
+  const matchedWithoutId = new Set();
 
   for (const item of Array.isArray(nextItems) ? nextItems : []) {
-    if (!item || item.id == null) continue;
-    const blocker = pipelineWriteBlocker(previousById.get(item.id) || null, item);
+    if (!item) continue;
+    const id = pipelineItemId(item);
+    let previous = id ? (previousById.get(id) || null) : null;
+
+    // ID-less records cannot skip the gate. Grandfather only an already-persisted
+    // ID-less package that keeps the same title and stage, so later full-state
+    // saves (approvals, metrics) do not brick an older workspace.
+    if (!id) {
+      const matchIndex = previousWithoutId.findIndex((previousItem, index) => (
+        !matchedWithoutId.has(index)
+        && previousItem.status === item.status
+        && String(previousItem.title || '') === String(item.title || '')
+      ));
+      if (matchIndex >= 0) {
+        matchedWithoutId.add(matchIndex);
+        previous = previousWithoutId[matchIndex];
+      }
+    }
+
+    const blocker = pipelineWriteBlocker(previous, item);
     if (blocker) {
-      const label = String(item.title || item.id).trim() || String(item.id);
-      throw new ContentPipelineError(`${label}: ${blocker}`);
+      throw new ContentPipelineError(`${pipelineItemLabel(item)}: ${blocker}`);
     }
   }
 }

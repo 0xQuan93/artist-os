@@ -118,4 +118,38 @@ describe('content pipeline finish-line helpers', () => {
       [{ id: 'pkg-1', ...completePackage, status: 'posted' }]
     ));
   });
+
+  it('validates packages that omit an id as new writes', () => {
+    assert.throws(
+      () => assertPipelineWrite(
+        [],
+        [{ ...completePackage, title: 'Unapproved', status: 'posted' }]
+      ),
+      (error) => error instanceof ContentPipelineError
+        && error.status === 409
+        && /Only ready packages can be marked posted/.test(error.message)
+    );
+    assert.throws(
+      () => assertPipelineWrite(
+        [],
+        [{ ...completePackage, title: 'Incomplete', status: 'ready', approvalStatus: 'draft', cta: '' }]
+      ),
+      (error) => error instanceof ContentPipelineError && /before marking ready/.test(error.message)
+    );
+  });
+
+  it('grandfathers an already-persisted ID-less package that stays on the same stage', () => {
+    assert.doesNotThrow(() => assertPipelineWrite(
+      [{ ...completePackage, title: 'Legacy posted', status: 'posted' }],
+      [{ ...completePackage, title: 'Legacy posted', status: 'posted', notes: 'kept' }]
+    ));
+    assert.throws(
+      () => assertPipelineWrite(
+        [{ ...completePackage, title: 'Legacy idea', status: 'idea' }],
+        [{ ...completePackage, title: 'Legacy idea', status: 'posted' }]
+      ),
+      (error) => error instanceof ContentPipelineError
+        && /Only ready packages can be marked posted/.test(error.message)
+    );
+  });
 });

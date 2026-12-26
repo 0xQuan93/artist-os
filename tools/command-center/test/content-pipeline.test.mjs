@@ -339,4 +339,18 @@ describe('content pipeline finish-line write gates', () => {
     assert.equal(denied.status, 409);
     assert.match((await denied.json()).error, /Only ready packages can be marked posted/);
   });
+
+  it('rejects finish-line writes that omit a package id', async () => {
+    const current = await (await fetch(`${baseUrl}/api/state`)).json();
+    const denied = await putState([
+      ...current.contentPipeline,
+      {
+        title: 'Unapproved',
+        status: 'posted',
+        approvalStatus: 'draft'
+      }
+    ]);
+    assert.equal(denied.status, 409);
+    assert.match((await denied.json()).error, /Only ready packages can be marked posted/);
+  });
 });
