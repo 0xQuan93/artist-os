@@ -40,6 +40,11 @@ approval). **Mark posted** is a deliberate manual-delivery record: it needs live
 artist approval and an explicit confirmation. ArtistOS still does not post for
 you.
 
+The same ready/posted gates apply to package edits and `PUT /api/state`, not
+only the Advance button. Unchanged stages remain writable so approval can be
+withdrawn on a ready package without demoting it; marking posted stays blocked
+until approval returns.
+
 ## Optional Postiz handoff
 
 Manual copy-and-post remains the default finish line. To enable the optional
