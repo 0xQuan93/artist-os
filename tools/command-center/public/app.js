@@ -5,6 +5,14 @@ import {
   shouldCloseDialog
 } from './music-review-utils.js';
 import {
+  APPROVAL_NOTE_MIN_LENGTH,
+  APPROVAL_STATUSES,
+  approvalDecisionMatches,
+  approvalNoteBlocker,
+  normalizeApprovalStatus,
+  stageApprovalDecision
+} from './approval-utils.js';
+import {
   contentReadiness,
   nextPipelineStatus,
   PIPELINE_COLUMNS,
@@ -1915,7 +1923,7 @@ function renderMusicLab() {
 }
 
 function renderApprovals() {
-  const filters = ['all', 'pending', 'approved', 'hold', 'superseded'];
+  const filters = ['all', ...APPROVAL_STATUSES];
   const visible = dashboard.approvals.filter((asset) => approvalFilter === 'all' || asset.status === approvalFilter);
   const cards = visible.length ? visible.map((asset) => `
     <article class="approval-card">
@@ -1929,21 +1937,89 @@ function renderApprovals() {
         <h3>${escapeHtml(asset.name)}</h3>
         <p>${escapeHtml(asset.role)}</p>
         <span class="asset-path" title="${escapeHtml(asset.path)}">${escapeHtml(asset.path)}</span>
+        ${asset.note ? `<blockquote>${escapeHtml(asset.note)}</blockquote>` : ''}
         <div class="approval-actions">
           <a class="small-button" href="${mediaUrl(asset.path)}" target="_blank" rel="noreferrer">Inspect</a>
-          <button class="small-button" data-approval="approved" data-path="${escapeHtml(asset.path)}">Approve</button>
-          <button class="small-button" data-approval="hold" data-path="${escapeHtml(asset.path)}">Hold</button>
-          <button class="small-button" data-approval="superseded" data-path="${escapeHtml(asset.path)}">Supersede</button>
+          <button class="button ${asset.status === 'pending' ? 'primary' : ''} small-button" data-approval-review="${escapeHtml(asset.path)}">${asset.status === 'pending' ? 'Record decision' : 'Edit decision'}</button>
         </div>
       </div>
     </article>`).join('') : '<div class="empty">NO ASSETS MATCH THIS FILTER</div>';
   return `
-    ${sectionIntro('Review queue', 'Status changes here create an operational decision record only. Files are never moved into approved directories automatically.')}
+    ${sectionIntro('Review queue', 'Record an exact local decision and a concrete note. Approval does not publish, mint, or move files into approved directories.')}
+    <section class="workflow-note"><strong>ARTIST DECISION</strong><p>Approve, hold, and supersede require a review note of at least ${APPROVAL_NOTE_MIN_LENGTH} characters. Pending clears an active decision without implying publication. Files stay where they are.</p></section>
     <div class="toolbar">
       <div class="filters">${filters.map((filter) => `<button class="filter ${approvalFilter === filter ? 'active' : ''}" data-filter="${filter}">${filter}</button>`).join('')}</div>
       <span class="status-pill">${visible.length} visible</span>
     </div>
     <div class="approval-grid">${cards}</div>`;
+}
+
+function editApprovalDecision(assetPath) {
+  const asset = dashboard.approvals.find((entry) => entry.path === assetPath);
+  if (!asset) return;
+  const currentStatus = normalizeApprovalStatus(asset.status);
+  openDialog({
+    code: 'ARTIFACT GATE',
+    title: asset.name,
+    fields: [
+      {
+        id: 'status',
+        label: 'Artist decision',
+        value: currentStatus,
+        options: APPROVAL_STATUSES.map((status) => ({
+          value: status,
+          label: status === 'pending'
+            ? 'Pending review'
+            : status === 'approved'
+              ? 'Approve artifact'
+              : status === 'hold'
+                ? 'Hold for revision'
+                : 'Mark superseded'
+        })),
+        type: 'select',
+        full: true
+      },
+      {
+        id: 'note',
+        label: 'Why this decision',
+        value: asset.note || '',
+        type: 'textarea',
+        full: true
+      }
+    ],
+    submit: 'Record artist decision',
+    onSubmit: async (data) => {
+      const status = normalizeApprovalStatus(data.get('status'));
+      const note = String(data.get('note') || '').trim();
+      const noteBlocker = approvalNoteBlocker(status, note);
+      if (noteBlocker) {
+        showNotice(noteBlocker, true);
+        return false;
+      }
+      const savedDecision = {
+        status,
+        note,
+        updatedAt: new Date().toISOString()
+      };
+      const stagedState = stageApprovalDecision(
+        state,
+        asset.path,
+        savedDecision,
+        {
+          id: crypto.randomUUID(),
+          message: `${asset.name} marked ${status}.`,
+          type: 'approval',
+          timestamp: savedDecision.updatedAt
+        }
+      );
+      return await saveState(`Asset marked ${status}`, (savedState) => {
+        return approvalDecisionMatches(
+          savedState.approvals?.[asset.path],
+          savedDecision
+        );
+      }, stagedState);
+    }
+  });
 }
 
 function editMusicReview(id) {
@@ -2844,12 +2920,8 @@ function bindViewEvents() {
     }
   }));
   document.querySelectorAll('[data-filter]').forEach((button) => button.addEventListener('click', () => { approvalFilter = button.dataset.filter; render(); }));
-  document.querySelectorAll('[data-approval]').forEach((button) => button.addEventListener('click', async () => {
-    const { path, approval } = button.dataset;
-    state.approvals[path] = { status: approval, note: '', updatedAt: new Date().toISOString() };
-    const asset = dashboard.approvals.find((item) => item.path === path);
-    logActivity(`${asset?.name || path} marked ${approval}.`, 'approval');
-    await saveState(`Asset marked ${approval}`);
+  document.querySelectorAll('[data-approval-review]').forEach((button) => button.addEventListener('click', () => {
+    editApprovalDecision(button.dataset.approvalReview);
   }));
   document.querySelectorAll('[data-nursery-state]').forEach((button) => button.addEventListener('click', () => {
     nurseryFilter = button.dataset.nurseryState;

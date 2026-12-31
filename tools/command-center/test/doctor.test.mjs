@@ -3,10 +3,11 @@ import { describe, it } from 'node:test';
 import { CORE_FILES, diagnose, summarizePostizIntegration } from '../doctor.mjs';
 
 describe('Command Center doctor', () => {
-  it('treats the Postiz adapter and pipeline helpers as boot-required core files', () => {
+  it('treats the Postiz adapter and review helpers as boot-required core files', () => {
     assert.ok(CORE_FILES.includes('postiz-adapter.mjs'));
     assert.ok(CORE_FILES.includes('public/content-pipeline-utils.js'));
     assert.ok(CORE_FILES.includes('public/music-review-utils.js'));
+    assert.ok(CORE_FILES.includes('public/approval-utils.js'));
   });
 
   it('reports Postiz without activating ambient credentials or leaking secrets', () => {

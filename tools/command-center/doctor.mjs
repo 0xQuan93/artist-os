@@ -17,6 +17,7 @@ export const CORE_FILES = Object.freeze([
   'public/phosphor-theme.js',
   'public/content-pipeline-utils.js',
   'public/music-review-utils.js',
+  'public/approval-utils.js',
   'server.mjs',
   'access-control.mjs',
   'creative-tools.mjs',
