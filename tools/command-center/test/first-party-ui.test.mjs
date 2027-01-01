@@ -94,4 +94,18 @@ describe('first-party ArtistOS maker shell', () => {
     assert.match(app, /Mark this package posted\?/);
     assert.match(app, /Mark posted asks for confirmation and still requires live artist approval/);
   });
+
+  it('records Approval Room decisions through a noted dialog instead of one-click status flips', async () => {
+    const { app } = await readUiSources();
+    assert.match(app, /from '\.\/approval-utils\.js'/);
+    assert.match(app, /approvalNoteBlocker/);
+    assert.match(app, /stageApprovalDecision/);
+    assert.match(app, /approvalDecisionMatches/);
+    assert.match(app, /data-approval-review/);
+    assert.match(app, /Record artist decision/);
+    assert.match(app, /Approve, hold, and supersede require a review note/);
+    assert.doesNotMatch(app, /data-approval="approved"/);
+    assert.doesNotMatch(app, /data-approval="hold"/);
+    assert.doesNotMatch(app, /data-approval="superseded"/);
+  });
 });

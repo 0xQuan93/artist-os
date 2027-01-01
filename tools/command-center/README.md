@@ -32,6 +32,12 @@ execution.
 - Saving a project does not render, generate, approve, or publish.
 - Generated candidates and visual outputs remain drafts pending artist review.
 
+## Approval Room
+
+Image and motion decisions are recorded through a dialog: status plus a concrete
+review note. Approve, hold, and supersede require the note; pending clears an
+active decision. Approval still does not publish, mint, or move files.
+
 ## Content pipeline finish line
 
 Local stages stay `idea → creating → review → ready → posted`. Moving into
